@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gemini Live Voice Agent — Debug View</title>
+  <style>
+    body { font-family: system-ui, sans-serif; display: grid; place-items: center; min-height: 100vh; margin: 0; background: #0f172a; color: #f8fafc; padding: 1rem; }
+    .card { width: 100%; max-width: 680px; padding: 1.5rem; border-radius: 1rem; background: #1e293b; box-shadow: 0 10px 25px rgba(0,0,0,0.3); }
+    .controls { display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: center; margin-bottom: 1rem; }
+    button { padding: 0.65rem 1.2rem; font-size: 0.95rem; border: none; border-radius: 0.5rem; cursor: pointer; font-weight: 600; }
+    #startBtn { background: #3b82f6; color: white; }
+    #stopBtn { background: #ef4444; color: white; }
+    .dl-btn { background: #334155; color: #e2e8f0; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    #status { text-align: center; margin-bottom: 1rem; color: #38bdf8; font-size: 0.9rem; font-weight: 500; }
+    .panel-label { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; color: #94a3b8; margin: 0.75rem 0 0.35rem; }
+    #transcript { height: 220px; overflow-y: auto; background: #0f172a; border: 1px solid #334155; border-radius: 0.5rem; padding: 0.75rem; font-size: 0.95rem; line-height: 1.5; }
+    .msg-user { color: #93c5fd; margin-bottom: 0.5rem; }
+    .msg-agent { color: #86efac; margin-bottom: 0.5rem; }
+    #debugLog { height: 110px; overflow-y: auto; background: #020617; border: 1px solid #1e293b; border-radius: 0.5rem; padding: 0.6rem; font-family: monospace; font-size: 0.8rem; color: #cbd5e1; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2 style="text-align:center; margin-top:0;">Gemini Voice Agent</h2>
+    <div class="controls">
+      <button id="startBtn">Start Conversation</button>
+      <button id="stopBtn" disabled>Stop</button>
+      <button id="dlMicBtn" class="dl-btn" disabled>Download My Audio (.wav)</button>
+      <button id="dlBotBtn" class="dl-btn" disabled>Download Agent Audio (.wav)</button>
+    </div>
+    <div id="status">Idle</div>
+
+    <div class="panel-label">Live Transcript</div>
+    <div id="transcript"></div>
+
+    <div class="panel-label">WebSocket Debug Log</div>
+    <div id="debugLog"></div>
+  </div>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
