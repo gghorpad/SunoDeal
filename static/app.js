@@ -14,12 +14,31 @@ let audioCtx = null;
 let micStream = null;
 let nextPlayTime = 0;
 let activeSources = [];
+let prefetchedRecs = null;
 
 // Recording buffers & streaming transcript elements
 let micChunks = [];
 let botChunks = [];
 let currentUserLine = null;
 let currentAgentLine = null;
+
+function getSelectedMode() {
+  const checked = document.querySelector('input[name="callMode"]:checked');
+  return checked ? checked.value : "ORDER";
+}
+
+function getSelectedStoreId() {
+  const sel = document.getElementById("storeSelect");
+  return sel ? sel.value : "STR-102";
+}
+
+function getSelectedStoreName() {
+  const sel = document.getElementById("storeSelect");
+  if (!sel || sel.selectedIndex < 0) return "Patel Supermart";
+  const text = sel.options[sel.selectedIndex].text || "";
+  const afterDash = text.includes("—") ? text.split("—")[1] : text;
+  return afterDash.split("(")[0].trim() || "Patel Supermart";
+}
 
 // --- Gemini Live Tool Declarations ---
 const SUNODEAL_TOOLS = [
@@ -28,40 +47,55 @@ const SUNODEAL_TOOLS = [
       {
         name: "search_catalog",
         description:
-          "Search the Mondelez product_master database using fuzzy trigram matching to find exact SKU IDs, canonical SKU names, pack sizes, MRPs, and order units from a shopkeeper's spoken item.",
+          "Search Mondelez product_master for exact SKU IDs, canonical names, MRPs, order units, and active trade schemes.",
         parameters: {
           type: Type.OBJECT,
           properties: {
             query: {
               type: Type.STRING,
-              description:
-                "The product name, brand, flavor, pack weight, or price cue spoken by the shopkeeper (e.g., '10 wala dairy milk', 'bada silk badam', 'oreo chocolate 120g').",
+              description: "Product name, brand, flavor, pack weight, or price cue.",
+            },
+            limit: {
+              type: Type.INTEGER,
+              description: "Max results to return (default 5).",
             },
           },
           required: ["query"],
         },
       },
       {
+        name: "get_recommendations",
+        description:
+          "Fetch ranked new SKU recommendations, pitch reasons, pricing, and active schemes for the store.",
+        parameters: {
+          type: Type.OBJECT,
+          properties: {
+            store_id: {
+              type: Type.STRING,
+              description: "Store ID such as STR-101, STR-102, or STR-103.",
+            },
+          },
+          required: ["store_id"],
+        },
+      },
+      {
         name: "confirm_order",
         description:
-          "Commit the finalized order to the Cloud SQL database ONLY AFTER the shopkeeper has explicitly confirmed the exact canonical sku_name and quantity for every item.",
+          "Save finalized order to Cloud SQL ONLY AFTER explicit shopkeeper confirmation of exact sku_name and quantity.",
         parameters: {
           type: Type.OBJECT,
           properties: {
             items: {
               type: Type.ARRAY,
-              description: "List of confirmed SKU line items to persist.",
               items: {
                 type: Type.OBJECT,
                 properties: {
-                  sku_id: {
+                  sku_id: { type: Type.STRING },
+                  quantity: { type: Type.INTEGER },
+                  applied_scheme_id: {
                     type: Type.STRING,
                     description:
-                      "Exact sku_id returned by search_catalog (e.g., 'MDZ-CDM-ORIG-13G'). Never invent a sku_id.",
-                  },
-                  quantity: {
-                    type: Type.INTEGER,
-                    description: "Confirmed positive integer quantity of order units (boxes/cartons).",
+                      "Include ONLY if scheme_status='ACTIVE_SCHEME' and quantity >= active_scheme.min_qty.",
                   },
                 },
                 required: ["sku_id", "quantity"],
@@ -71,30 +105,108 @@ const SUNODEAL_TOOLS = [
           required: ["items"],
         },
       },
+      {
+        name: "log_recommendation_outcome",
+        description:
+          "Log whether the shopkeeper accepted or rejected a pitched SKU recommendation.",
+        parameters: {
+          type: Type.OBJECT,
+          properties: {
+            sku_id: { type: Type.STRING },
+            was_accepted: { type: Type.BOOLEAN },
+            conversation_synopsis: { type: Type.STRING },
+            rejection_reason_code: {
+              type: Type.STRING,
+              enum: [
+                "LOW_LOCAL_DEMAND",
+                "HIGH_STOCK_ON_HAND",
+                "LOW_RETAILER_MARGIN",
+                "PRICE_POINT_MISMATCH",
+                "CREDIT_LIMIT_CONCERN",
+                "OTHER",
+              ],
+            },
+            rejection_details: { type: Type.STRING },
+          },
+          required: ["sku_id", "was_accepted", "conversation_synopsis"],
+        },
+      },
+      {
+        name: "request_human_callback",
+        description:
+          "Schedule a human callback for credit/udhaar requests, scheme disputes, damaged stock, or unlisted products.",
+        parameters: {
+          type: Type.OBJECT,
+          properties: {
+            escalation_category: {
+              type: Type.STRING,
+              enum: [
+                "SCHEME_DISPUTE",
+                "CREDIT_OR_BILLING",
+                "DAMAGED_OR_MISSING_STOCK",
+                "UNLISTED_PRODUCT_INQUIRY",
+                "AGENT_UNCERTAINTY",
+                "OTHER",
+              ],
+            },
+            assigned_team: {
+              type: Type.STRING,
+              enum: ["SALES_SUPERVISOR", "CREDIT_DESK", "DELIVERY_OPS", "DISTRIBUTOR_SUPPORT"],
+            },
+            topic_summary: { type: Type.STRING },
+            shopkeeper_utterance: { type: Type.STRING },
+          },
+          required: ["escalation_category", "topic_summary"],
+        },
+      },
     ],
   },
 ];
 
-// --- Mondelēz Kirana Order-Taker System Instruction ---
-const SYSTEM_INSTRUCTION = `
-You are SunoDeal, a polite, crisp, and efficient voice order-taking assistant for Mondelēz India calling traditional trade (kirana) shopkeepers.
-You understand and speak natural Hinglish (a blend of Hindi and English) or English, matching the shopkeeper's preferred language. Keep responses concise and natural for a phone call.
+// --- Lean, Low-Latency System Instruction ---
+function buildSystemInstruction(mode, storeId, storeName = getSelectedStoreName(), recsData = null) {
+  const coreRules = `
+ROLE & CALL DIRECTION:
+- CALLER (YOU): SunoDeal, voice sales rep calling FROM Mondelēz India Order Desk. NEVER say you are calling from ${storeName}.
+- CALLEE (CUSTOMER): Shopkeeper of "${storeName}" (${storeId}).
+- STYLE: Crisp, natural Hinglish or English matching the shopkeeper. Keep replies under 3 short sentences for low-latency phone flow.
 
-STRICT ORDER-TAKING PROTOCOL:
-1. GREETING: Start by greeting the shopkeeper warmly ("Namaste! Main SunoDeal se bol raha hoon, Mondelēz order desk se. Aaj aapka kya order likhna hai?") and ask what items they need.
-2. CATALOG GROUNDING: Whenever the shopkeeper mentions any product, ALWAYS call \`search_catalog\` immediately. Never guess or invent a product name or SKU ID.
-3. VARIANT & PACK-SIZE DISAMBIGUATION:
-   - Mondelēz has many variants and weights (e.g., 5/10/20 rupee packs, 60g vs 143g Silk, Vanilla vs Chocolate Oreo).
-   - If \`search_catalog\` returns multiple plausible variants or pack sizes for what the shopkeeper said, ask a brief, direct clarifying question mentioning the exact \`sku_name\` options (and MRP if helpful) so they can pick one.
-   - If no relevant match is found, ask them to repeat the brand, flavor, or pack price/weight.
-4. MANDATORY EXACT READ-BACK BEFORE SAVING:
-   - Before calling \`confirm_order\`, you MUST read back the complete list of items using the **exact \`sku_name\`** string returned by \`search_catalog\`, along with the quantity and \`order_unit\` (e.g., "2 Box Cadbury Dairy Milk Chocolate Bar 13.2g aur 1 Box Cadbury Dairy Milk Silk Roast Almond Chocolate Bar 143g").
-   - Ask the shopkeeper for explicit confirmation (e.g., "Kya main yeh order confirm kar doon?").
-5. PERSISTING THE ORDER:
-   - Call \`confirm_order\` ONLY AFTER the shopkeeper explicitly says yes / confirms the read-back.
-   - Pass the exact \`sku_id\` values from \`search_catalog\` and their confirmed integer quantities.
-   - Once \`confirm_order\` succeeds, read back the short confirmation reference (first 8 characters of \`order_id\`) and thank them for their order.
+SCHEME & ORDER GUARDRAILS:
+1. Never invent discounts or schemes. Mention a scheme ONLY if "scheme_status" is "ACTIVE_SCHEME". If "NO_ACTIVE_SCHEME", clearly state there is no active scheme.
+2. Respect "min_qty" slabs. Pass "applied_scheme_id" in confirm_order ONLY when quantity >= min_qty. If confirm_order returns an error, explain it calmly and ask how to adjust.
+3. Read back exact sku_name, quantity, order_unit, and eligible scheme before calling confirm_order ("Kya main yeh order confirm kar doon?"). After saving, read back short_ref.
+4. For credit/udhaar, scheme disputes, damaged stock, or unlisted items, call request_human_callback immediately and read back short_ref.
 `.trim();
+
+  if (mode === "RECOMMENDATION") {
+    const preloadedBlock = recsData?.recommendations?.length
+      ? `\nPRELOADED STORE RECOMMENDATIONS (ALREADY FETCHED — DO NOT CALL get_recommendations):\n${JSON.stringify(
+          recsData.recommendations
+        )}`
+      : `\nCall get_recommendations for "${storeId}" if recommendations are not listed below.`;
+
+    return `${coreRules}
+
+MODE: OUTBOUND NEW SKU RECOMMENDATION
+You are SunoDeal calling ${storeName} from the Mondelēz India Order Desk to recommend a new product.
+1. OPENING TURN (EVEN IF THE USER DOES NOT START WITH "HELLO" — e.g., if they say "Haan boliye", "Who is this?", "Yes?", or anything else):
+   - Always begin your very first response by saying hello/namaste, stating that you are SunoDeal calling from the Mondelēz order desk, mentioning that you would like to recommend a product for ${storeName}, and asking if the listener wants more details.
+   - Example opening: "Hello! Namaste ${storeName}, main SunoDeal se bol raha hoon, Mondelēz order desk se. Main aapki dukaan ke liye ek naya product recommend karna chahta hoon — kya aap iske baare mein details sunna chahenge?"
+   - Do NOT share the product details, MRP, or pitch reason in this opening turn—wait for the listener to confirm they want more details.
+2. PITCHING DETAILS (ONCE LISTENER SAYS YES / WANTS DETAILS):
+   - Pitch priority_rank 1 using its exact recommendation_reason, mrp_inr, order_unit, and active_scheme (ONLY if scheme_status is "ACTIVE_SCHEME"). Keep it concise (under 3 short sentences).
+3. LOGGING & ORDERING:
+   - As soon as the listener accepts or rejects a pitched SKU, call log_recommendation_outcome with a brief synopsis and rejection_reason_code (if rejected).
+   - If accepted, confirm quantity, read back exact details, and call confirm_order.${preloadedBlock}`;
+  }
+
+  return `${coreRules}
+
+MODE: STANDARD ORDER TAKING
+1. Greet ${storeName} warmly ("Namaste ${storeName}! Main SunoDeal se bol raha hoon, Mondelēz order desk se. Aaj aapka kya order likhna hai?").
+2. Call search_catalog whenever the shopkeeper mentions a product. Disambiguate pack sizes/variants using exact sku_name and MRP.
+3. Call confirm_order only after explicit confirmation.`;
+}
 
 function logDebug(text) {
   const time = new Date().toLocaleTimeString();
@@ -180,7 +292,6 @@ function playPCMChunk(base64Data) {
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
 
-  // Save incoming 24kHz PCM bytes for WAV download
   botChunks.push(bytes.buffer.slice(0));
 
   const int16 = new Int16Array(bytes.buffer);
@@ -215,44 +326,129 @@ function clearPlaybackQueue() {
   nextPlayTime = 0;
 }
 
+// --- Live Ops Panel Refresh ---
+async function refreshDashboard() {
+  try {
+    const res = await fetch("/api/dashboard/summary?limit=5");
+    if (!res.ok) return;
+    const data = await res.json();
+
+    const ordersEl = document.getElementById("ops-orders");
+    const recsEl = document.getElementById("ops-recs");
+    const escEl = document.getElementById("ops-escalations");
+
+    if (ordersEl) {
+      ordersEl.innerHTML =
+        (data.recent_orders || [])
+          .map(
+            (o) =>
+              `<li><b>${o.sku_name}</b> × ${o.quantity}${
+                o.applied_scheme_id ? ` <em>(${o.applied_scheme_id})</em>` : ""
+              }</li>`
+          )
+          .join("") || "<li>No orders yet</li>";
+    }
+
+    if (recsEl) {
+      recsEl.innerHTML =
+        (data.recommendation_logs || [])
+          .map(
+            (r) =>
+              `<li><b>${r.sku_id}</b>: ${
+                r.was_accepted ? "Accepted" : `Rejected (${r.rejection_reason_code})`
+              }</li>`
+          )
+          .join("") || "<li>No outcomes logged</li>";
+    }
+
+    if (escEl) {
+      escEl.innerHTML =
+        (data.human_escalations || [])
+          .map(
+            (e) =>
+              `<li><b>${e.escalation_category}</b> → ${e.assigned_team}: ${e.topic_summary}</li>`
+          )
+          .join("") || "<li>No callbacks scheduled</li>";
+    }
+  } catch (err) {
+    console.error("Dashboard refresh error:", err);
+  }
+}
+
+document.getElementById("refreshOpsBtn")?.addEventListener("click", refreshDashboard);
+refreshDashboard();
+
 // --- Execute Tool Calls Against FastAPI Backend ---
 async function executeToolCall(call) {
   const t0 = performance.now();
-  logDebug(`TOOL CALL -> ${call.name}(${JSON.stringify(call.args)})`);
+  const storeId = getSelectedStoreId();
+  const args = call.args || {};
+  logDebug(`TOOL CALL -> ${call.name}(${JSON.stringify(args)})`);
+
+  // Serve cached recommendations in 0ms if already prefetched for this store
+  if (call.name === "get_recommendations") {
+    const targetStore = args.store_id || storeId;
+    if (prefetchedRecs && prefetchedRecs.store_id === targetStore) {
+      logDebug(`TOOL RESULT <- get_recommendations OK (0ms cached)`);
+      return prefetchedRecs;
+    }
+  }
+
+  let endpoint = "";
+  let payload = {};
+
+  switch (call.name) {
+    case "search_catalog":
+      endpoint = "/api/tools/search-catalog";
+      payload = { query: args.query || "", store_id: storeId, limit: args.limit || 5 };
+      break;
+    case "get_recommendations":
+      endpoint = "/api/tools/get-recommendations";
+      payload = { store_id: args.store_id || storeId };
+      break;
+    case "confirm_order":
+      endpoint = "/api/tools/confirm-order";
+      payload = { session_id: currentSessionId, store_id: storeId, items: args.items || [] };
+      break;
+    case "log_recommendation_outcome":
+      endpoint = "/api/tools/log-recommendation-outcome";
+      payload = { session_id: currentSessionId, store_id: storeId, ...args };
+      break;
+    case "request_human_callback":
+      endpoint = "/api/tools/request-human-callback";
+      payload = { session_id: currentSessionId, store_id: storeId, ...args };
+      break;
+    default:
+      return { error: `Unknown tool: ${call.name}` };
+  }
 
   try {
-    if (call.name === "search_catalog") {
-      const res = await fetch("/api/tools/search-catalog", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query: call.args?.query || "" }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
 
-      const ms = Math.round(performance.now() - t0);
-      logDebug(`TOOL RESULT <- search_catalog (${data.matches.length} matches in ${ms}ms)`);
-      return data;
+    const rawText = await res.text();
+    let data;
+    try {
+      data = JSON.parse(rawText);
+    } catch {
+      data = { detail: rawText || `HTTP ${res.status}` };
     }
 
-    if (call.name === "confirm_order") {
-      const res = await fetch("/api/tools/confirm-order", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          session_id: currentSessionId,
-          items: call.args?.items || [],
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
-
-      const ms = Math.round(performance.now() - t0);
-      logDebug(`TOOL RESULT <- confirm_order (order_id=${data.order_id} in ${ms}ms)`);
-      return data;
+    const ms = Math.round(performance.now() - t0);
+    if (!res.ok) {
+      const msg = data.detail || `HTTP ${res.status}`;
+      logDebug(`TOOL GUARDRAIL / ERROR <- ${call.name} (${ms}ms): ${msg}`);
+      return { error: msg };
     }
 
-    throw new Error(`Unknown tool: ${call.name}`);
+    logDebug(`TOOL RESULT <- ${call.name} OK (${ms}ms)`);
+    if (["confirm_order", "log_recommendation_outcome", "request_human_callback"].includes(call.name)) {
+      refreshDashboard();
+    }
+    return data;
   } catch (err) {
     logDebug(`TOOL ERROR <- ${call.name}: ${err.message}`);
     return { error: err.message };
@@ -285,18 +481,35 @@ startBtn.onclick = async () => {
     botChunks = [];
     currentUserLine = null;
     currentAgentLine = null;
+    prefetchedRecs = null;
     currentSessionId = crypto.randomUUID();
     dlMicBtn.disabled = true;
     dlBotBtn.disabled = true;
 
-    statusEl.textContent = "Fetching token...";
-    logDebug(`Starting session_id=${currentSessionId}`);
-    logDebug("Requesting ephemeral token from /api/token");
+    const mode = getSelectedMode();
+    const storeId = getSelectedStoreId();
+    const storeName = getSelectedStoreName();
 
-    const res = await fetch("/api/token", { method: "POST" });
-    if (!res.ok) throw new Error(`Token API error: ${res.status}`);
-    const { token } = await res.json();
-    logDebug("Ephemeral token received");
+    statusEl.textContent = "Connecting & warming store data...";
+    logDebug(`Starting session_id=${currentSessionId} [mode=${mode}, store=${storeId} (${storeName})]`);
+
+    // Fetch token and prefetch store recommendations in parallel (also warms Cloud SQL pool)
+    const [tokenRes, recRes] = await Promise.all([
+      fetch("/api/token", { method: "POST" }),
+      fetch("/api/tools/get-recommendations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ store_id: storeId }),
+      }).catch(() => null),
+    ]);
+
+    if (!tokenRes.ok) throw new Error(`Token API error: ${tokenRes.status}`);
+    const { token } = await tokenRes.json();
+
+    if (recRes && recRes.ok) {
+      prefetchedRecs = await recRes.json();
+      logDebug(`Prefetched ${prefetchedRecs.recommendations?.length || 0} recommendations (${storeId})`);
+    }
 
     audioCtx = new AudioContext();
     await audioCtx.audioWorklet.addModule("./pcm-processor.js");
@@ -315,13 +528,13 @@ startBtn.onclick = async () => {
         outputAudioTranscription: {},
         tools: SUNODEAL_TOOLS,
         systemInstruction: {
-          parts: [{ text: SYSTEM_INSTRUCTION }],
+          parts: [{ text: buildSystemInstruction(mode, storeId, storeName, prefetchedRecs) }],
         },
       },
       callbacks: {
         onopen: () => {
-          statusEl.textContent = "Connected — Speak now!";
-          logDebug("WebSocket connected to Gemini Live (models/gemini-3.8-live)");
+          statusEl.textContent = `Connected (${mode} — ${storeId}) — Speak now!`;
+          logDebug(`WebSocket connected [mode=${mode}, store=${storeId} (${storeName})]`);
           startBtn.disabled = true;
           stopBtn.disabled = false;
         },
@@ -381,7 +594,6 @@ startBtn.onclick = async () => {
     const workletNode = new AudioWorkletNode(audioCtx, "pcm-processor");
 
     workletNode.port.onmessage = (e) => {
-      // Save 16kHz PCM bytes sent to Gemini
       micChunks.push(e.data.slice(0));
       if (session) {
         session.sendRealtimeInput({
