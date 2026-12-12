@@ -1,0 +1,32 @@
+# SunoDeal — Active GCP Resources (Generated 2026-12-12)
+Project: sunodeal-516211
+
+## Cloud Run Services
+NAME: sunodeal
+REGION: asia-south1
+URL: https://sunodeal-r34q5d6ajq-el.a.run.app
+LATEST_READY_REVISION_NAME: sunodeal-00014-ket
+
+## Cloud SQL Instances
+NAME: sunodeal-pg
+DATABASE_VERSION: POSTGRES_16
+REGION: asia-south1
+GCE_ZONE: asia-south1-c
+CONNECTION_NAME: sunodeal-516211:asia-south1:sunodeal-pg
+STATUS: RUNNABLE
+
+## Secret Manager Secrets
+NAME: gemini-api-key
+CREATED: 2026-11-30T15:13:56
+
+NAME: sunodeal-gemini-api-key
+CREATED: 2026-11-30T15:15:28
+
+## Artifact Registry Repositories
+REPOSITORY: cloud-run-source-deploy
+FORMAT: DOCKER
+LOCATION: 
+
+REPOSITORY: cloud-run-source-deploy
+FORMAT: DOCKER
+LOCATION: 

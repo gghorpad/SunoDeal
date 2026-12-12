@@ -1,4 +1,26 @@
+/**
+ * @fileoverview SunoDeal Browser Client — Gemini Live WebSocket & Web Audio Engine.
+ *
+ * Responsibilities:
+ * 1. Connects directly to Gemini Live (`models/gemini-3.8-live`, `v1alpha`) using
+ *    a single-use ephemeral token minted by `POST /api/token`.
+ * 2. Streams 16kHz mono PCM mic input (via `pcm-processor.js`) and plays back
+ *    24kHz mono PCM model output with gapless scheduling and barge-in interruption.
+ * 3. Routes Gemini Live `toolCall` events to FastAPI `/api/tools/*` endpoints
+ *    and refreshes the Live Ops & Guardrail dashboard.
+ * 4. Captures raw mic/agent PCM buffers for client-side `.wav` download.
+ *
+ * Cross-File Invariants:
+ * - Enum values in `SUNODEAL_TOOLS` (`rejection_reason_code`, `escalation_category`,
+ *   `assigned_team`) MUST stay in sync with `main.py`.
+ * - Store profiles (`STR-101`, `STR-102`, `STR-103`) are currently hardcoded in `index.html`.
+ */
+
 import { GoogleGenAI, Modality, Type } from "https://esm.sh/@google/genai";
+
+// ---------------------------------------------------------------------------
+// DOM References
+// ---------------------------------------------------------------------------
 
 const startBtn = document.getElementById("startBtn");
 const stopBtn = document.getElementById("stopBtn");
@@ -8,30 +30,59 @@ const statusEl = document.getElementById("status");
 const transcriptEl = document.getElementById("transcript");
 const debugLogEl = document.getElementById("debugLog");
 
+// ---------------------------------------------------------------------------
+// Session & Audio State (Initialized in startBtn.onclick; torn down on stop/close)
+// ---------------------------------------------------------------------------
+
+/** @type {object | null} Active Gemini Live WebSocket session handle. */
 let session = null;
+
+/** @type {string | null} Per-call UUID used as the idempotency key for orders & rec logs. */
 let currentSessionId = null;
+
+/** @type {AudioContext | null} Shared Web Audio context for mic capture and 24kHz playback. */
 let audioCtx = null;
+
+/** @type {MediaStream | null} Active microphone MediaStream. */
 let micStream = null;
+
+/** @type {number} AudioContext timestamp for gapless scheduling of the next 24kHz PCM chunk. */
 let nextPlayTime = 0;
+
+/** @type {AudioBufferSourceNode[]} Currently scheduled/playing agent audio nodes (cleared on barge-in). */
 let activeSources = [];
+
+/** @type {object | null} Pre-fetched `/api/tools/get-recommendations` response for 0ms tool serving. */
 let prefetchedRecs = null;
 
-// Recording buffers & streaming transcript elements
+// Recording buffers (raw Int16 PCM ArrayBuffers) & active streaming transcript DOM nodes
 let micChunks = [];
 let botChunks = [];
 let currentUserLine = null;
 let currentAgentLine = null;
 
+// ---------------------------------------------------------------------------
+// UI State Readers
+// ---------------------------------------------------------------------------
+
+/** @returns {"ORDER" | "RECOMMENDATION"} Active call mode radio value. */
 function getSelectedMode() {
   const checked = document.querySelector('input[name="callMode"]:checked');
   return checked ? checked.value : "ORDER";
 }
 
+/** @returns {string} Selected store ID (e.g., "STR-102"). */
 function getSelectedStoreId() {
   const sel = document.getElementById("storeSelect");
   return sel ? sel.value : "STR-102";
 }
 
+/**
+ * Extracts the human-readable store name from the `#storeSelect` option label.
+ * Example: "STR-102 — Patel Supermart (Urban Society)" -> "Patel Supermart".
+ *
+ * @returns {string}
+ */
 function getSelectedStoreName() {
   const sel = document.getElementById("storeSelect");
   if (!sel || sel.selectedIndex < 0) return "Patel Supermart";
@@ -40,7 +91,10 @@ function getSelectedStoreName() {
   return afterDash.split("(")[0].trim() || "Patel Supermart";
 }
 
-// --- Gemini Live Tool Declarations ---
+// ---------------------------------------------------------------------------
+// Gemini Live Tool Declarations (Keep enums in sync with main.py)
+// ---------------------------------------------------------------------------
+
 const SUNODEAL_TOOLS = [
   {
     functionDeclarations: [
@@ -163,7 +217,28 @@ const SUNODEAL_TOOLS = [
   },
 ];
 
-// --- Lean, Low-Latency System Instruction ---
+// ---------------------------------------------------------------------------
+// System Prompt Builder (Mode-Specific Conversation Guardrails)
+// ---------------------------------------------------------------------------
+
+/**
+ * Builds the low-latency system instruction for Gemini Live.
+ *
+ * Prompting invariants:
+ * - Explicitly anchors call direction (Caller = Mondelēz Order Desk; Callee = Store)
+ *   to prevent persona inversion.
+ * - In `RECOMMENDATION` mode, enforces a strict **two-turn outbound pitch**:
+ *   Turn 1 = greeting + permission check only (no SKU details yet);
+ *   Turn 2 = pitch `priority_rank 1` once the shopkeeper consents.
+ * - Injects `recsData` directly into the prompt when prefetched to eliminate a
+ *   tool-call round-trip on the first pitch turn.
+ *
+ * @param {"ORDER" | "RECOMMENDATION"} mode
+ * @param {string} storeId
+ * @param {string} [storeName]
+ * @param {object | null} [recsData]
+ * @returns {string}
+ */
 function buildSystemInstruction(mode, storeId, storeName = getSelectedStoreName(), recsData = null) {
   const coreRules = `
 ROLE & CALL DIRECTION:
@@ -208,6 +283,14 @@ MODE: STANDARD ORDER TAKING
 3. Call confirm_order only after explicit confirmation.`;
 }
 
+// ---------------------------------------------------------------------------
+// Logging, Transcript & Audio Utilities
+// ---------------------------------------------------------------------------
+
+/**
+ * Appends a timestamped entry to the WebSocket Debug Log panel.
+ * @param {string} text
+ */
 function logDebug(text) {
   const time = new Date().toLocaleTimeString();
   const line = document.createElement("div");
@@ -216,6 +299,13 @@ function logDebug(text) {
   debugLogEl.scrollTop = debugLogEl.scrollHeight;
 }
 
+/**
+ * Streams incremental transcription text into the Live Transcript panel,
+ * coalescing consecutive chunks from the same speaker into a single line.
+ *
+ * @param {"user" | "agent"} speaker
+ * @param {string} text
+ */
 function appendTranscript(speaker, text) {
   if (!text) return;
   if (speaker === "user") {
@@ -240,6 +330,11 @@ function appendTranscript(speaker, text) {
   transcriptEl.scrollTop = transcriptEl.scrollHeight;
 }
 
+/**
+ * Converts a raw PCM `ArrayBuffer` to base64 for Gemini Live `sendRealtimeInput`.
+ * @param {ArrayBuffer} buffer
+ * @returns {string}
+ */
 function bufferToBase64(buffer) {
   let binary = "";
   const bytes = new Uint8Array(buffer);
@@ -247,6 +342,13 @@ function bufferToBase64(buffer) {
   return btoa(binary);
 }
 
+/**
+ * Wraps raw 16-bit signed mono PCM chunks in a standard 44-byte RIFF/WAVE header.
+ *
+ * @param {ArrayBuffer[]} chunks - Recorded Int16 PCM buffers.
+ * @param {number} sampleRate - 16000 for mic audio, 24000 for Gemini agent audio.
+ * @returns {Blob}
+ */
 function encodeWAV(chunks, sampleRate) {
   const totalBytes = chunks.reduce((sum, c) => sum + c.byteLength, 0);
   const buffer = new ArrayBuffer(44 + totalBytes);
@@ -260,13 +362,13 @@ function encodeWAV(chunks, sampleRate) {
   view.setUint32(4, 36 + totalBytes, true);
   writeStr(8, "WAVE");
   writeStr(12, "fmt ");
-  view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
-  view.setUint16(22, 1, true);
+  view.setUint32(16, 16, true); // PCM subchunk size
+  view.setUint16(20, 1, true); // AudioFormat = 1 (PCM)
+  view.setUint16(22, 1, true); // NumChannels = 1 (Mono)
   view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * 2, true);
-  view.setUint16(32, 2, true);
-  view.setUint16(34, 16, true);
+  view.setUint32(28, sampleRate * 2, true); // ByteRate = sampleRate * 1 * 16/8
+  view.setUint16(32, 2, true); // BlockAlign = 2 bytes
+  view.setUint16(34, 16, true); // BitsPerSample = 16
   writeStr(36, "data");
   view.setUint32(40, totalBytes, true);
 
@@ -278,6 +380,11 @@ function encodeWAV(chunks, sampleRate) {
   return new Blob([buffer], { type: "audio/wav" });
 }
 
+/**
+ * Triggers a browser file download for a generated `Blob`.
+ * @param {Blob} blob
+ * @param {string} filename
+ */
 function downloadBlob(blob, filename) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
@@ -287,11 +394,18 @@ function downloadBlob(blob, filename) {
   URL.revokeObjectURL(url);
 }
 
+/**
+ * Decodes a base64 24kHz Int16 PCM chunk from Gemini Live and schedules it
+ * gaplessly on `audioCtx` using `nextPlayTime`.
+ *
+ * @param {string} base64Data - Base64-encoded 24kHz 16-bit signed mono PCM.
+ */
 function playPCMChunk(base64Data) {
   const binary = atob(base64Data);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
 
+  // Retain raw 24kHz PCM copy for optional WAV export
   botChunks.push(bytes.buffer.slice(0));
 
   const int16 = new Int16Array(bytes.buffer);
@@ -305,6 +419,7 @@ function playPCMChunk(base64Data) {
   source.buffer = audioBuffer;
   source.connect(audioCtx.destination);
 
+  // Schedule immediately if playback fell behind, otherwise chain back-to-back
   const now = audioCtx.currentTime;
   if (nextPlayTime < now) nextPlayTime = now;
   source.start(nextPlayTime);
@@ -316,6 +431,10 @@ function playPCMChunk(base64Data) {
   };
 }
 
+/**
+ * Immediately halts all queued/playing agent audio chunks.
+ * Called on barge-in (`serverContent.interrupted`) and manual session stop.
+ */
 function clearPlaybackQueue() {
   activeSources.forEach((s) => {
     try {
@@ -326,7 +445,18 @@ function clearPlaybackQueue() {
   nextPlayTime = 0;
 }
 
-// --- Helper to safely build list items without innerHTML ---
+// ---------------------------------------------------------------------------
+// Live Ops & Guardrail Dashboard
+// ---------------------------------------------------------------------------
+
+/**
+ * Safely renders a list into a `<ul>` using DOM nodes (avoids `innerHTML` XSS).
+ *
+ * @param {HTMLElement | null} listEl
+ * @param {Array<object>} items
+ * @param {string} emptyText
+ * @param {(item: object) => HTMLLIElement} buildLi
+ */
 function renderList(listEl, items, emptyText, buildLi) {
   if (!listEl) return;
   listEl.replaceChildren();
@@ -343,7 +473,10 @@ function renderList(listEl, items, emptyText, buildLi) {
   }
 }
 
-// --- Live Ops Panel Refresh ---
+/**
+ * Fetches recent orders, recommendation outcomes, and human escalations from
+ * `/api/dashboard/summary` and updates the three Ops panels.
+ */
 async function refreshDashboard() {
   try {
     const res = await fetch("/api/dashboard/summary?limit=5");
@@ -413,7 +546,19 @@ async function refreshDashboard() {
 document.getElementById("refreshOpsBtn")?.addEventListener("click", refreshDashboard);
 refreshDashboard();
 
-// --- Execute Tool Calls Against FastAPI Backend ---
+// ---------------------------------------------------------------------------
+// Tool Execution Bridge (Gemini Live <-> FastAPI Backend)
+// ---------------------------------------------------------------------------
+
+/**
+ * Executes a single Gemini Live function call against the FastAPI backend.
+ * Injects `currentSessionId` and `storeId` automatically so the model cannot
+ * spoof session/store context. Returns `{ error: ... }` on guardrail failures
+ * so Gemini can explain the error naturally to the shopkeeper.
+ *
+ * @param {{ id: string, name: string, args?: object }} call
+ * @returns {Promise<object>}
+ */
 async function executeToolCall(call) {
   const t0 = performance.now();
   const storeId = getSelectedStoreId();
@@ -490,6 +635,12 @@ async function executeToolCall(call) {
   }
 }
 
+/**
+ * Runs all tool calls in a `toolCall` message concurrently and sends their
+ * responses back over the active Gemini Live WebSocket session.
+ *
+ * @param {{ functionCalls?: Array<{ id: string, name: string, args?: object }> }} toolCall
+ */
 async function handleToolCalls(toolCall) {
   const calls = toolCall?.functionCalls || [];
   if (!calls.length || !session) return;
@@ -510,8 +661,13 @@ async function handleToolCalls(toolCall) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Session Lifecycle (Start, Stop & Audio Export Handlers)
+// ---------------------------------------------------------------------------
+
 startBtn.onclick = async () => {
   try {
+    // Reset per-session state
     micChunks = [];
     botChunks = [];
     currentUserLine = null;
@@ -528,7 +684,8 @@ startBtn.onclick = async () => {
     statusEl.textContent = "Connecting & warming store data...";
     logDebug(`Starting session_id=${currentSessionId} [mode=${mode}, store=${storeId} (${storeName})]`);
 
-    // Fetch token and prefetch store recommendations in parallel (also warms Cloud SQL pool)
+    // Parallel startup optimization: mint ephemeral token AND prefetch store
+    // recommendations simultaneously (warms Cloud SQL pool & populates 0ms cache)
     const [tokenRes, recRes] = await Promise.all([
       fetch("/api/token", { method: "POST" }),
       fetch("/api/tools/get-recommendations", {
@@ -546,6 +703,7 @@ startBtn.onclick = async () => {
       logDebug(`Prefetched ${prefetchedRecs.recommendations?.length || 0} recommendations (${storeId})`);
     }
 
+    // Initialize Web Audio & load 16kHz downsampling AudioWorklet
     audioCtx = new AudioContext();
     await audioCtx.audioWorklet.addModule("./pcm-processor.js");
 
@@ -585,6 +743,7 @@ startBtn.onclick = async () => {
           const content = msg.serverContent;
           if (!content) return;
 
+          // Barge-in: shopkeeper spoke over the agent -> stop queued playback immediately
           if (content.interrupted) {
             logDebug("Barge-in detected (interrupted)");
             clearPlaybackQueue();
@@ -625,6 +784,7 @@ startBtn.onclick = async () => {
       },
     });
 
+    // Connect mic -> AudioWorkletNode -> Gemini Live realtime input (16kHz PCM)
     const micSource = audioCtx.createMediaStreamSource(micStream);
     const workletNode = new AudioWorkletNode(audioCtx, "pcm-processor");
 

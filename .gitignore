@@ -1,0 +1,28 @@
+# Local GCP inventory, exports & credentials
+gcp_resources.txt
+Resource Search Report*.csv
+.env
+.env.*
+*.pem
+*.key
+
+# Audio recordings downloaded during testing
+*.wav
+
+# Repomix packed outputs (regenerate on demand rather than committing)
+repomix-output*.xml
+
+# Python bytecode & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+
+# IDE & OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+gcp_resources.txt

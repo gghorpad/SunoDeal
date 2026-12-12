@@ -1,8 +1,19 @@
+# SunoDeal — Cloud Run Source Deployment Command
+#
+# Prerequisites:
+# 1. Cloud SQL for PostgreSQL instance created with `pg_trgm` extension and `schema.sql` applied.
+# 2. Gemini API key stored in Secret Manager (e.g., `sunodeal-gemini-api-key`).
+# 3. Cloud Run runtime service account granted:
+#    - roles/cloudsql.client
+#    - roles/secretmanager.secretAccessor
+#
+# Replace <YOUR_PROJECT_ID>, <YOUR_CLOUD_SQL_INSTANCE>, and <YOUR_STRONG_PASSWORD> before running.
+
 gcloud run deploy sunodeal \
   --source . \
-  --project sunodeal-516211 \
+  --project <YOUR_PROJECT_ID> \
   --region asia-south1 \
   --allow-unauthenticated \
-  --add-cloudsql-instances="sunodeal-516211:asia-south1:sunodeal-pg" \
-  --set-env-vars="INSTANCE_CONNECTION_NAME=sunodeal-516211:asia-south1:sunodeal-pg,DB_USER=postgres,DB_PASS=YOUR_STRONG_PASSWORD,DB_NAME=sunodeal_db" \
+  --add-cloudsql-instances="<YOUR_PROJECT_ID>:asia-south1:<YOUR_CLOUD_SQL_INSTANCE>" \
+  --set-env-vars="INSTANCE_CONNECTION_NAME=<YOUR_PROJECT_ID>:asia-south1:<YOUR_CLOUD_SQL_INSTANCE>,DB_USER=postgres,DB_PASS=<YOUR_STRONG_PASSWORD>,DB_NAME=sunodeal_db" \
   --set-secrets="GEMINI_API_KEY=sunodeal-gemini-api-key:latest"

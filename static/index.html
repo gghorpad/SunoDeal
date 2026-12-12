@@ -40,6 +40,8 @@
   <div class="card">
     <h2 style="text-align:center; margin-top:0;">SunoDeal — Gemini Voice Agent</h2>
 
+    <!-- Call Mode & Store Profile Selector -->
+    <!-- Note: Store profiles are currently hardcoded here to match store_recommendations in Cloud SQL -->
     <div id="mode-controls">
       <div>
         <span class="field-label">Call Mode</span>
@@ -59,6 +61,7 @@
       </div>
     </div>
 
+    <!-- Session Controls & Client-Side WAV Export -->
     <div class="controls">
       <button id="startBtn" type="button">Start Conversation</button>
       <button id="stopBtn" type="button" disabled>Stop</button>
@@ -68,9 +71,11 @@
 
     <div id="status">Idle</div>
 
+    <!-- Real-Time Streaming Transcript (Input + Output Transcriptions) -->
     <div class="panel-label">Live Transcript</div>
     <div id="transcript"></div>
 
+    <!-- Live Ops & Guardrail Activity Dashboard (Backed by GET /api/dashboard/summary) -->
     <div id="ops-panel">
       <div class="ops-header">
         <h3>Live Ops &amp; Guardrail Activity</h3>
@@ -92,10 +97,12 @@
       </div>
     </div>
 
+    <!-- WebSocket Lifecycle, Tool Call Latency & Guardrail Debug Log -->
     <div class="panel-label">WebSocket Debug Log</div>
     <div id="debugLog"></div>
   </div>
 
-  <script type="module" src="./app.js?v=8"></script>
+  <!-- Cache-busting query param ensures browsers load the latest ES module after Cloud Run deploys -->
+  <script type="module" src="./app.js?v=9"></script>
 </body>
 </html>
