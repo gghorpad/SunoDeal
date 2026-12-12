@@ -326,6 +326,23 @@ function clearPlaybackQueue() {
   nextPlayTime = 0;
 }
 
+// --- Helper to safely build list items without innerHTML ---
+function renderList(listEl, items, emptyText, buildLi) {
+  if (!listEl) return;
+  listEl.replaceChildren();
+
+  if (!items || items.length === 0) {
+    const li = document.createElement("li");
+    li.textContent = emptyText;
+    listEl.appendChild(li);
+    return;
+  }
+
+  for (const item of items) {
+    listEl.appendChild(buildLi(item));
+  }
+}
+
 // --- Live Ops Panel Refresh ---
 async function refreshDashboard() {
   try {
@@ -333,43 +350,61 @@ async function refreshDashboard() {
     if (!res.ok) return;
     const data = await res.json();
 
-    const ordersEl = document.getElementById("ops-orders");
-    const recsEl = document.getElementById("ops-recs");
-    const escEl = document.getElementById("ops-escalations");
+    renderList(
+      document.getElementById("ops-orders"),
+      data.recent_orders,
+      "No orders yet",
+      (o) => {
+        const li = document.createElement("li");
+        const b = document.createElement("b");
+        b.textContent = o.sku_name ?? "";
+        li.appendChild(b);
+        li.appendChild(document.createTextNode(` × ${o.quantity ?? ""}`));
 
-    if (ordersEl) {
-      ordersEl.innerHTML =
-        (data.recent_orders || [])
-          .map(
-            (o) =>
-              `<li><b>${o.sku_name}</b> × ${o.quantity}${
-                o.applied_scheme_id ? ` <em>(${o.applied_scheme_id})</em>` : ""
-              }</li>`
-          )
-          .join("") || "<li>No orders yet</li>";
-    }
+        if (o.applied_scheme_id) {
+          li.appendChild(document.createTextNode(" "));
+          const em = document.createElement("em");
+          em.textContent = `(${o.applied_scheme_id})`;
+          li.appendChild(em);
+        }
+        return li;
+      }
+    );
 
-    if (recsEl) {
-      recsEl.innerHTML =
-        (data.recommendation_logs || [])
-          .map(
-            (r) =>
-              `<li><b>${r.sku_id}</b>: ${
-                r.was_accepted ? "Accepted" : `Rejected (${r.rejection_reason_code})`
-              }</li>`
-          )
-          .join("") || "<li>No outcomes logged</li>";
-    }
+    renderList(
+      document.getElementById("ops-recs"),
+      data.recommendation_logs,
+      "No outcomes logged",
+      (r) => {
+        const li = document.createElement("li");
+        const b = document.createElement("b");
+        b.textContent = r.sku_id ?? "";
+        li.appendChild(b);
+        const status = r.was_accepted
+          ? "Accepted"
+          : `Rejected (${r.rejection_reason_code ?? "OTHER"})`;
+        li.appendChild(document.createTextNode(`: ${status}`));
+        return li;
+      }
+    );
 
-    if (escEl) {
-      escEl.innerHTML =
-        (data.human_escalations || [])
-          .map(
-            (e) =>
-              `<li><b>${e.escalation_category}</b> → ${e.assigned_team}: ${e.topic_summary}</li>`
+    renderList(
+      document.getElementById("ops-escalations"),
+      data.human_escalations,
+      "No callbacks scheduled",
+      (e) => {
+        const li = document.createElement("li");
+        const b = document.createElement("b");
+        b.textContent = e.escalation_category ?? "";
+        li.appendChild(b);
+        li.appendChild(
+          document.createTextNode(
+            ` → ${e.assigned_team ?? ""}: ${e.topic_summary ?? ""}`
           )
-          .join("") || "<li>No callbacks scheduled</li>";
-    }
+        );
+        return li;
+      }
+    );
   } catch (err) {
     console.error("Dashboard refresh error:", err);
   }

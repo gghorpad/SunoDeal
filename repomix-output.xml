@@ -1,0 +1,1467 @@
+This file is a merged representation of the entire codebase, combined into a single document by Repomix.
+
+<file_summary>
+This section contains a summary of this file.
+
+<purpose>
+This file contains a packed representation of the entire repository's contents.
+It is designed to be easily consumable by AI systems for analysis, code review,
+or other automated processes.
+</purpose>
+
+<file_format>
+The content is organized as follows:
+1. This summary section
+2. Repository information
+3. Directory structure
+4. Repository files (if enabled)
+5. Multiple file entries, each consisting of:
+  - File path as an attribute
+  - Full contents of the file
+</file_format>
+
+<usage_guidelines>
+- This file should be treated as read-only. Any changes should be made to the
+  original repository files, not this packed version.
+- When processing this file, use the file path to distinguish
+  between different files in the repository.
+- Be aware that this file may contain sensitive information. Handle it with
+  the same level of security as you would the original repository.
+</usage_guidelines>
+
+<notes>
+- Some files may have been excluded based on .gitignore rules and Repomix's configuration
+- Binary files are not included in this packed representation. Please refer to the Repository Structure section for a complete list of file paths, including binary files
+- Files matching patterns in .gitignore are excluded
+- Files matching default ignore patterns are excluded
+- Files are sorted by Git change count (files with more changes are at the bottom)
+</notes>
+
+</file_summary>
+
+<directory_structure>
+gcp_commands/
+  run_deploy.txt
+static/
+  app.js
+  index.html
+  pcm-processor.js
+Dockerfile
+gcp_resources.txt
+main.py
+requirements.txt
+</directory_structure>
+
+<files>
+This section contains the contents of the repository's files.
+
+<file path="gcp_commands/run_deploy.txt">
+gcloud run deploy sunodeal \
+  --source . \
+  --project sunodeal-516211 \
+  --region asia-south1 \
+  --allow-unauthenticated \
+  --add-cloudsql-instances="sunodeal-516211:asia-south1:sunodeal-pg" \
+  --set-env-vars="INSTANCE_CONNECTION_NAME=sunodeal-516211:asia-south1:sunodeal-pg,DB_USER=postgres,DB_PASS=YOUR_STRONG_PASSWORD,DB_NAME=sunodeal_db" \
+  --set-secrets="GEMINI_API_KEY=sunodeal-gemini-api-key:latest"
+</file>
+
+<file path="static/pcm-processor.js">
+class PCMProcessor extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.targetRate = 16000;
+  }
+
+  process(inputs) {
+    const input = inputs[0]?.[0];
+    if (!input) return true;
+
+    // Downsample from browser sampleRate (e.g., 48kHz) to 16kHz
+    const ratio = sampleRate / this.targetRate;
+    const newLength = Math.floor(input.length / ratio);
+    const pcm16 = new Int16Array(newLength);
+
+    for (let i = 0; i < newLength; i++) {
+      const sample = Math.max(-1, Math.min(1, input[Math.floor(i * ratio)]));
+      pcm16[i] = sample < 0 ? sample * 0x8000 : sample * 0x7fff;
+    }
+
+    this.port.postMessage(pcm16.buffer, [pcm16.buffer]);
+    return true;
+  }
+}
+
+registerProcessor("pcm-processor", PCMProcessor);
+</file>
+
+<file path="Dockerfile">
+FROM python:3.12-slim
+
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY main.py .
+COPY static/ ./static/
+
+# Cloud Run injects the PORT environment variable (default 8080)
+CMD ["sh", "-c", "uvicorn main:app --host 0.0.0.0 --port ${PORT:-8080}"]
+</file>
+
+<file path="gcp_resources.txt">
+
+</file>
+
+<file path="static/index.html">
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SunoDeal — Gemini Live Voice Agent</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: system-ui, sans-serif; display: flex; justify-content: center; align-items: flex-start; min-height: 100vh; margin: 0; background: #0f172a; color: #f8fafc; padding: 1.5rem 1rem; }
+    .card { width: 100%; max-width: 820px; padding: 1.5rem; border-radius: 1rem; background: #1e293b; box-shadow: 0 10px 25px rgba(0,0,0,0.35); }
+    #mode-controls { display: flex; gap: 1.25rem; flex-wrap: wrap; justify-content: space-between; align-items: center; margin-bottom: 1rem; padding: 0.9rem 1rem; border: 1px solid #334155; border-radius: 0.65rem; background: #0f172a; }
+    .field-label { font-weight: 600; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; color: #94a3b8; display: block; margin-bottom: 0.4rem; }
+    .radio-group { display: flex; gap: 1.25rem; flex-wrap: wrap; font-size: 0.95rem; color: #f8fafc; }
+    .radio-group label { cursor: pointer; display: inline-flex; align-items: center; gap: 0.4rem; }
+    #storeSelect { padding: 0.5rem 0.75rem; border-radius: 0.45rem; border: 1px solid #475569; background: #1e293b; color: #f8fafc; font-size: 0.9rem; }
+    .controls { display: flex; flex-wrap: wrap; gap: 0.6rem; justify-content: center; margin-bottom: 1rem; }
+    button { padding: 0.65rem 1.2rem; font-size: 0.95rem; border: none; border-radius: 0.5rem; cursor: pointer; font-weight: 600; }
+    #startBtn { background: #3b82f6; color: #ffffff; }
+    #stopBtn { background: #ef4444; color: #ffffff; }
+    .dl-btn, #refreshOpsBtn { background: #334155; color: #e2e8f0; }
+    #refreshOpsBtn { padding: 0.35rem 0.75rem; font-size: 0.8rem; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    #status { text-align: center; margin-bottom: 1rem; color: #38bdf8; font-size: 0.9rem; font-weight: 500; }
+    .panel-label { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; color: #94a3b8; margin: 0.85rem 0 0.35rem; }
+    #transcript { height: 210px; overflow-y: auto; background: #0f172a; border: 1px solid #334155; border-radius: 0.5rem; padding: 0.75rem; font-size: 0.95rem; line-height: 1.5; }
+    .msg-user { color: #93c5fd; margin-bottom: 0.5rem; }
+    .msg-agent { color: #86efac; margin-bottom: 0.5rem; }
+    #ops-panel { margin-top: 1rem; padding: 1rem; border: 1px solid #334155; border-radius: 0.65rem; background: #0f172a; }
+    .ops-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.75rem; }
+    .ops-header h3 { margin: 0; font-size: 0.95rem; color: #e2e8f0; }
+    .ops-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.85rem; font-size: 0.85rem; }
+    .ops-col { background: #1e293b; border: 1px solid #334155; border-radius: 0.5rem; padding: 0.65rem 0.75rem; }
+    .ops-col strong { color: #38bdf8; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; }
+    .ops-col ul { padding-left: 1.1rem; margin: 0.45rem 0 0; color: #cbd5e1; line-height: 1.45; }
+    .ops-col li { margin-bottom: 0.35rem; }
+    #debugLog { height: 110px; overflow-y: auto; background: #020617; border: 1px solid #334155; border-radius: 0.5rem; padding: 0.6rem; font-family: monospace; font-size: 0.8rem; color: #cbd5e1; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2 style="text-align:center; margin-top:0;">SunoDeal — Gemini Voice Agent</h2>
+
+    <div id="mode-controls">
+      <div>
+        <span class="field-label">Call Mode</span>
+        <div class="radio-group">
+          <label><input type="radio" name="callMode" value="ORDER" checked /> Standard Order</label>
+          <label><input type="radio" name="callMode" value="RECOMMENDATION" /> New SKU Recommendation</label>
+        </div>
+      </div>
+
+      <div id="store-selector-wrap">
+        <label class="field-label" for="storeSelect">Store Profile</label>
+        <select id="storeSelect">
+          <option value="STR-101">STR-101 — Sharma Kirana (Transit / Budget)</option>
+          <option value="STR-102" selected>STR-102 — Patel Supermart (Urban Society)</option>
+          <option value="STR-103">STR-103 — Gupta General Store (Family / School)</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="controls">
+      <button id="startBtn" type="button">Start Conversation</button>
+      <button id="stopBtn" type="button" disabled>Stop</button>
+      <button id="dlMicBtn" class="dl-btn" type="button" disabled>Download My Audio (.wav)</button>
+      <button id="dlBotBtn" class="dl-btn" type="button" disabled>Download Agent Audio (.wav)</button>
+    </div>
+
+    <div id="status">Idle</div>
+
+    <div class="panel-label">Live Transcript</div>
+    <div id="transcript"></div>
+
+    <div id="ops-panel">
+      <div class="ops-header">
+        <h3>Live Ops &amp; Guardrail Activity</h3>
+        <button id="refreshOpsBtn" type="button">Refresh</button>
+      </div>
+      <div class="ops-grid">
+        <div class="ops-col">
+          <strong>Recent Orders</strong>
+          <ul id="ops-orders"><li>Loading...</li></ul>
+        </div>
+        <div class="ops-col">
+          <strong>Recommendation Outcomes</strong>
+          <ul id="ops-recs"><li>Loading...</li></ul>
+        </div>
+        <div class="ops-col">
+          <strong>Human Callbacks</strong>
+          <ul id="ops-escalations"><li>Loading...</li></ul>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel-label">WebSocket Debug Log</div>
+    <div id="debugLog"></div>
+  </div>
+
+  <script type="module" src="./app.js?v=7"></script>
+</body>
+</html>
+gemini
+</file>
+
+<file path="requirements.txt">
+fastapi>=0.115.0
+uvicorn>=0.32.0
+google-genai>=1.0.0
+cloud-sql-python-connector[pg8000]>=1.12.0
+SQLAlchemy>=2.0.35
+</file>
+
+<file path="static/app.js">
+import { GoogleGenAI, Modality, Type } from "https://esm.sh/@google/genai";
+
+const startBtn = document.getElementById("startBtn");
+const stopBtn = document.getElementById("stopBtn");
+const dlMicBtn = document.getElementById("dlMicBtn");
+const dlBotBtn = document.getElementById("dlBotBtn");
+const statusEl = document.getElementById("status");
+const transcriptEl = document.getElementById("transcript");
+const debugLogEl = document.getElementById("debugLog");
+
+let session = null;
+let currentSessionId = null;
+let audioCtx = null;
+let micStream = null;
+let nextPlayTime = 0;
+let activeSources = [];
+let prefetchedRecs = null;
+
+// Recording buffers & streaming transcript elements
+let micChunks = [];
+let botChunks = [];
+let currentUserLine = null;
+let currentAgentLine = null;
+
+function getSelectedMode() {
+  const checked = document.querySelector('input[name="callMode"]:checked');
+  return checked ? checked.value : "ORDER";
+}
+
+function getSelectedStoreId() {
+  const sel = document.getElementById("storeSelect");
+  return sel ? sel.value : "STR-102";
+}
+
+function getSelectedStoreName() {
+  const sel = document.getElementById("storeSelect");
+  if (!sel || sel.selectedIndex < 0) return "Patel Supermart";
+  const text = sel.options[sel.selectedIndex].text || "";
+  const afterDash = text.includes("—") ? text.split("—")[1] : text;
+  return afterDash.split("(")[0].trim() || "Patel Supermart";
+}
+
+// --- Gemini Live Tool Declarations ---
+const SUNODEAL_TOOLS = [
+  {
+    functionDeclarations: [
+      {
+        name: "search_catalog",
+        description:
+          "Search Mondelez product_master for exact SKU IDs, canonical names, MRPs, order units, and active trade schemes.",
+        parameters: {
+          type: Type.OBJECT,
+          properties: {
+            query: {
+              type: Type.STRING,
+              description: "Product name, brand, flavor, pack weight, or price cue.",
+            },
+            limit: {
+              type: Type.INTEGER,
+              description: "Max results to return (default 5).",
+            },
+          },
+          required: ["query"],
+        },
+      },
+      {
+        name: "get_recommendations",
+        description:
+          "Fetch ranked new SKU recommendations, pitch reasons, pricing, and active schemes for the store.",
+        parameters: {
+          type: Type.OBJECT,
+          properties: {
+            store_id: {
+              type: Type.STRING,
+              description: "Store ID such as STR-101, STR-102, or STR-103.",
+            },
+          },
+          required: ["store_id"],
+        },
+      },
+      {
+        name: "confirm_order",
+        description:
+          "Save finalized order to Cloud SQL ONLY AFTER explicit shopkeeper confirmation of exact sku_name and quantity.",
+        parameters: {
+          type: Type.OBJECT,
+          properties: {
+            items: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  sku_id: { type: Type.STRING },
+                  quantity: { type: Type.INTEGER },
+                  applied_scheme_id: {
+                    type: Type.STRING,
+                    description:
+                      "Include ONLY if scheme_status='ACTIVE_SCHEME' and quantity >= active_scheme.min_qty.",
+                  },
+                },
+                required: ["sku_id", "quantity"],
+              },
+            },
+          },
+          required: ["items"],
+        },
+      },
+      {
+        name: "log_recommendation_outcome",
+        description:
+          "Log whether the shopkeeper accepted or rejected a pitched SKU recommendation.",
+        parameters: {
+          type: Type.OBJECT,
+          properties: {
+            sku_id: { type: Type.STRING },
+            was_accepted: { type: Type.BOOLEAN },
+            conversation_synopsis: { type: Type.STRING },
+            rejection_reason_code: {
+              type: Type.STRING,
+              enum: [
+                "LOW_LOCAL_DEMAND",
+                "HIGH_STOCK_ON_HAND",
+                "LOW_RETAILER_MARGIN",
+                "PRICE_POINT_MISMATCH",
+                "CREDIT_LIMIT_CONCERN",
+                "OTHER",
+              ],
+            },
+            rejection_details: { type: Type.STRING },
+          },
+          required: ["sku_id", "was_accepted", "conversation_synopsis"],
+        },
+      },
+      {
+        name: "request_human_callback",
+        description:
+          "Schedule a human callback for credit/udhaar requests, scheme disputes, damaged stock, or unlisted products.",
+        parameters: {
+          type: Type.OBJECT,
+          properties: {
+            escalation_category: {
+              type: Type.STRING,
+              enum: [
+                "SCHEME_DISPUTE",
+                "CREDIT_OR_BILLING",
+                "DAMAGED_OR_MISSING_STOCK",
+                "UNLISTED_PRODUCT_INQUIRY",
+                "AGENT_UNCERTAINTY",
+                "OTHER",
+              ],
+            },
+            assigned_team: {
+              type: Type.STRING,
+              enum: ["SALES_SUPERVISOR", "CREDIT_DESK", "DELIVERY_OPS", "DISTRIBUTOR_SUPPORT"],
+            },
+            topic_summary: { type: Type.STRING },
+            shopkeeper_utterance: { type: Type.STRING },
+          },
+          required: ["escalation_category", "topic_summary"],
+        },
+      },
+    ],
+  },
+];
+
+// --- Lean, Low-Latency System Instruction ---
+function buildSystemInstruction(mode, storeId, storeName = getSelectedStoreName(), recsData = null) {
+  const coreRules = `
+ROLE & CALL DIRECTION:
+- CALLER (YOU): SunoDeal, voice sales rep calling FROM Mondelēz India Order Desk. NEVER say you are calling from ${storeName}.
+- CALLEE (CUSTOMER): Shopkeeper of "${storeName}" (${storeId}).
+- STYLE: Crisp, natural Hinglish or English matching the shopkeeper. Keep replies under 3 short sentences for low-latency phone flow.
+
+SCHEME & ORDER GUARDRAILS:
+1. Never invent discounts or schemes. Mention a scheme ONLY if "scheme_status" is "ACTIVE_SCHEME". If "NO_ACTIVE_SCHEME", clearly state there is no active scheme.
+2. Respect "min_qty" slabs. Pass "applied_scheme_id" in confirm_order ONLY when quantity >= min_qty. If confirm_order returns an error, explain it calmly and ask how to adjust.
+3. Read back exact sku_name, quantity, order_unit, and eligible scheme before calling confirm_order ("Kya main yeh order confirm kar doon?"). After saving, read back short_ref.
+4. For credit/udhaar, scheme disputes, damaged stock, or unlisted items, call request_human_callback immediately and read back short_ref.
+`.trim();
+
+  if (mode === "RECOMMENDATION") {
+    const preloadedBlock = recsData?.recommendations?.length
+      ? `\nPRELOADED STORE RECOMMENDATIONS (ALREADY FETCHED — DO NOT CALL get_recommendations):\n${JSON.stringify(
+          recsData.recommendations
+        )}`
+      : `\nCall get_recommendations for "${storeId}" if recommendations are not listed below.`;
+
+    return `${coreRules}
+
+MODE: OUTBOUND NEW SKU RECOMMENDATION
+You are SunoDeal calling ${storeName} from the Mondelēz India Order Desk to recommend a new product.
+1. OPENING TURN (EVEN IF THE USER DOES NOT START WITH "HELLO" — e.g., if they say "Haan boliye", "Who is this?", "Yes?", or anything else):
+   - Always begin your very first response by saying hello/namaste, stating that you are SunoDeal calling from the Mondelēz order desk, mentioning that you would like to recommend a product for ${storeName}, and asking if the listener wants more details.
+   - Example opening: "Hello! Namaste ${storeName}, main SunoDeal se bol raha hoon, Mondelēz order desk se. Main aapki dukaan ke liye ek naya product recommend karna chahta hoon — kya aap iske baare mein details sunna chahenge?"
+   - Do NOT share the product details, MRP, or pitch reason in this opening turn—wait for the listener to confirm they want more details.
+2. PITCHING DETAILS (ONCE LISTENER SAYS YES / WANTS DETAILS):
+   - Pitch priority_rank 1 using its exact recommendation_reason, mrp_inr, order_unit, and active_scheme (ONLY if scheme_status is "ACTIVE_SCHEME"). Keep it concise (under 3 short sentences).
+3. LOGGING & ORDERING:
+   - As soon as the listener accepts or rejects a pitched SKU, call log_recommendation_outcome with a brief synopsis and rejection_reason_code (if rejected).
+   - If accepted, confirm quantity, read back exact details, and call confirm_order.${preloadedBlock}`;
+  }
+
+  return `${coreRules}
+
+MODE: STANDARD ORDER TAKING
+1. Greet ${storeName} warmly ("Namaste ${storeName}! Main SunoDeal se bol raha hoon, Mondelēz order desk se. Aaj aapka kya order likhna hai?").
+2. Call search_catalog whenever the shopkeeper mentions a product. Disambiguate pack sizes/variants using exact sku_name and MRP.
+3. Call confirm_order only after explicit confirmation.`;
+}
+
+function logDebug(text) {
+  const time = new Date().toLocaleTimeString();
+  const line = document.createElement("div");
+  line.textContent = `[${time}] ${text}`;
+  debugLogEl.appendChild(line);
+  debugLogEl.scrollTop = debugLogEl.scrollHeight;
+}
+
+function appendTranscript(speaker, text) {
+  if (!text) return;
+  if (speaker === "user") {
+    currentAgentLine = null;
+    if (!currentUserLine) {
+      currentUserLine = document.createElement("div");
+      currentUserLine.className = "msg-user";
+      currentUserLine.innerHTML = "<strong>Shopkeeper:</strong> ";
+      transcriptEl.appendChild(currentUserLine);
+    }
+    currentUserLine.appendChild(document.createTextNode(text));
+  } else {
+    currentUserLine = null;
+    if (!currentAgentLine) {
+      currentAgentLine = document.createElement("div");
+      currentAgentLine.className = "msg-agent";
+      currentAgentLine.innerHTML = "<strong>SunoDeal:</strong> ";
+      transcriptEl.appendChild(currentAgentLine);
+    }
+    currentAgentLine.appendChild(document.createTextNode(text));
+  }
+  transcriptEl.scrollTop = transcriptEl.scrollHeight;
+}
+
+function bufferToBase64(buffer) {
+  let binary = "";
+  const bytes = new Uint8Array(buffer);
+  for (let i = 0; i < bytes.byteLength; i++) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary);
+}
+
+function encodeWAV(chunks, sampleRate) {
+  const totalBytes = chunks.reduce((sum, c) => sum + c.byteLength, 0);
+  const buffer = new ArrayBuffer(44 + totalBytes);
+  const view = new DataView(buffer);
+
+  const writeStr = (offset, str) => {
+    for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+  };
+
+  writeStr(0, "RIFF");
+  view.setUint32(4, 36 + totalBytes, true);
+  writeStr(8, "WAVE");
+  writeStr(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, "data");
+  view.setUint32(40, totalBytes, true);
+
+  let offset = 44;
+  for (const chunk of chunks) {
+    new Uint8Array(buffer, offset, chunk.byteLength).set(new Uint8Array(chunk));
+    offset += chunk.byteLength;
+  }
+  return new Blob([buffer], { type: "audio/wav" });
+}
+
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function playPCMChunk(base64Data) {
+  const binary = atob(base64Data);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+
+  botChunks.push(bytes.buffer.slice(0));
+
+  const int16 = new Int16Array(bytes.buffer);
+  const float32 = new Float32Array(int16.length);
+  for (let i = 0; i < int16.length; i++) float32[i] = int16[i] / 32768.0;
+
+  const audioBuffer = audioCtx.createBuffer(1, float32.length, 24000);
+  audioBuffer.getChannelData(0).set(float32);
+
+  const source = audioCtx.createBufferSource();
+  source.buffer = audioBuffer;
+  source.connect(audioCtx.destination);
+
+  const now = audioCtx.currentTime;
+  if (nextPlayTime < now) nextPlayTime = now;
+  source.start(nextPlayTime);
+  nextPlayTime += audioBuffer.duration;
+
+  activeSources.push(source);
+  source.onended = () => {
+    activeSources = activeSources.filter((s) => s !== source);
+  };
+}
+
+function clearPlaybackQueue() {
+  activeSources.forEach((s) => {
+    try {
+      s.stop();
+    } catch (_) {}
+  });
+  activeSources = [];
+  nextPlayTime = 0;
+}
+
+// --- Live Ops Panel Refresh ---
+async function refreshDashboard() {
+  try {
+    const res = await fetch("/api/dashboard/summary?limit=5");
+    if (!res.ok) return;
+    const data = await res.json();
+
+    const ordersEl = document.getElementById("ops-orders");
+    const recsEl = document.getElementById("ops-recs");
+    const escEl = document.getElementById("ops-escalations");
+
+    if (ordersEl) {
+      ordersEl.innerHTML =
+        (data.recent_orders || [])
+          .map(
+            (o) =>
+              `<li><b>${o.sku_name}</b> × ${o.quantity}${
+                o.applied_scheme_id ? ` <em>(${o.applied_scheme_id})</em>` : ""
+              }</li>`
+          )
+          .join("") || "<li>No orders yet</li>";
+    }
+
+    if (recsEl) {
+      recsEl.innerHTML =
+        (data.recommendation_logs || [])
+          .map(
+            (r) =>
+              `<li><b>${r.sku_id}</b>: ${
+                r.was_accepted ? "Accepted" : `Rejected (${r.rejection_reason_code})`
+              }</li>`
+          )
+          .join("") || "<li>No outcomes logged</li>";
+    }
+
+    if (escEl) {
+      escEl.innerHTML =
+        (data.human_escalations || [])
+          .map(
+            (e) =>
+              `<li><b>${e.escalation_category}</b> → ${e.assigned_team}: ${e.topic_summary}</li>`
+          )
+          .join("") || "<li>No callbacks scheduled</li>";
+    }
+  } catch (err) {
+    console.error("Dashboard refresh error:", err);
+  }
+}
+
+document.getElementById("refreshOpsBtn")?.addEventListener("click", refreshDashboard);
+refreshDashboard();
+
+// --- Execute Tool Calls Against FastAPI Backend ---
+async function executeToolCall(call) {
+  const t0 = performance.now();
+  const storeId = getSelectedStoreId();
+  const args = call.args || {};
+  logDebug(`TOOL CALL -> ${call.name}(${JSON.stringify(args)})`);
+
+  // Serve cached recommendations in 0ms if already prefetched for this store
+  if (call.name === "get_recommendations") {
+    const targetStore = args.store_id || storeId;
+    if (prefetchedRecs && prefetchedRecs.store_id === targetStore) {
+      logDebug(`TOOL RESULT <- get_recommendations OK (0ms cached)`);
+      return prefetchedRecs;
+    }
+  }
+
+  let endpoint = "";
+  let payload = {};
+
+  switch (call.name) {
+    case "search_catalog":
+      endpoint = "/api/tools/search-catalog";
+      payload = { query: args.query || "", store_id: storeId, limit: args.limit || 5 };
+      break;
+    case "get_recommendations":
+      endpoint = "/api/tools/get-recommendations";
+      payload = { store_id: args.store_id || storeId };
+      break;
+    case "confirm_order":
+      endpoint = "/api/tools/confirm-order";
+      payload = { session_id: currentSessionId, store_id: storeId, items: args.items || [] };
+      break;
+    case "log_recommendation_outcome":
+      endpoint = "/api/tools/log-recommendation-outcome";
+      payload = { session_id: currentSessionId, store_id: storeId, ...args };
+      break;
+    case "request_human_callback":
+      endpoint = "/api/tools/request-human-callback";
+      payload = { session_id: currentSessionId, store_id: storeId, ...args };
+      break;
+    default:
+      return { error: `Unknown tool: ${call.name}` };
+  }
+
+  try {
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+
+    const rawText = await res.text();
+    let data;
+    try {
+      data = JSON.parse(rawText);
+    } catch {
+      data = { detail: rawText || `HTTP ${res.status}` };
+    }
+
+    const ms = Math.round(performance.now() - t0);
+    if (!res.ok) {
+      const msg = data.detail || `HTTP ${res.status}`;
+      logDebug(`TOOL GUARDRAIL / ERROR <- ${call.name} (${ms}ms): ${msg}`);
+      return { error: msg };
+    }
+
+    logDebug(`TOOL RESULT <- ${call.name} OK (${ms}ms)`);
+    if (["confirm_order", "log_recommendation_outcome", "request_human_callback"].includes(call.name)) {
+      refreshDashboard();
+    }
+    return data;
+  } catch (err) {
+    logDebug(`TOOL ERROR <- ${call.name}: ${err.message}`);
+    return { error: err.message };
+  }
+}
+
+async function handleToolCalls(toolCall) {
+  const calls = toolCall?.functionCalls || [];
+  if (!calls.length || !session) return;
+
+  const functionResponses = await Promise.all(
+    calls.map(async (call) => {
+      const result = await executeToolCall(call);
+      return {
+        id: call.id,
+        name: call.name,
+        response: result,
+      };
+    })
+  );
+
+  if (session) {
+    session.sendToolResponse({ functionResponses });
+  }
+}
+
+startBtn.onclick = async () => {
+  try {
+    micChunks = [];
+    botChunks = [];
+    currentUserLine = null;
+    currentAgentLine = null;
+    prefetchedRecs = null;
+    currentSessionId = crypto.randomUUID();
+    dlMicBtn.disabled = true;
+    dlBotBtn.disabled = true;
+
+    const mode = getSelectedMode();
+    const storeId = getSelectedStoreId();
+    const storeName = getSelectedStoreName();
+
+    statusEl.textContent = "Connecting & warming store data...";
+    logDebug(`Starting session_id=${currentSessionId} [mode=${mode}, store=${storeId} (${storeName})]`);
+
+    // Fetch token and prefetch store recommendations in parallel (also warms Cloud SQL pool)
+    const [tokenRes, recRes] = await Promise.all([
+      fetch("/api/token", { method: "POST" }),
+      fetch("/api/tools/get-recommendations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ store_id: storeId }),
+      }).catch(() => null),
+    ]);
+
+    if (!tokenRes.ok) throw new Error(`Token API error: ${tokenRes.status}`);
+    const { token } = await tokenRes.json();
+
+    if (recRes && recRes.ok) {
+      prefetchedRecs = await recRes.json();
+      logDebug(`Prefetched ${prefetchedRecs.recommendations?.length || 0} recommendations (${storeId})`);
+    }
+
+    audioCtx = new AudioContext();
+    await audioCtx.audioWorklet.addModule("./pcm-processor.js");
+
+    micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    logDebug(`Microphone active (browser sampleRate=${audioCtx.sampleRate}Hz)`);
+
+    statusEl.textContent = "Connecting to SunoDeal (Gemini Live)...";
+    const ai = new GoogleGenAI({ apiKey: token, httpOptions: { apiVersion: "v1alpha" } });
+
+    session = await ai.live.connect({
+      model: "models/gemini-3.8-live",
+      config: {
+        responseModalities: [Modality.AUDIO],
+        inputAudioTranscription: {},
+        outputAudioTranscription: {},
+        tools: SUNODEAL_TOOLS,
+        systemInstruction: {
+          parts: [{ text: buildSystemInstruction(mode, storeId, storeName, prefetchedRecs) }],
+        },
+      },
+      callbacks: {
+        onopen: () => {
+          statusEl.textContent = `Connected (${mode} — ${storeId}) — Speak now!`;
+          logDebug(`WebSocket connected [mode=${mode}, store=${storeId} (${storeName})]`);
+          startBtn.disabled = true;
+          stopBtn.disabled = false;
+        },
+        onmessage: async (msg) => {
+          if (msg.setupComplete) {
+            logDebug("Server setupComplete acknowledged");
+          }
+
+          if (msg.toolCall) {
+            await handleToolCalls(msg.toolCall);
+          }
+
+          const content = msg.serverContent;
+          if (!content) return;
+
+          if (content.interrupted) {
+            logDebug("Barge-in detected (interrupted)");
+            clearPlaybackQueue();
+            currentAgentLine = null;
+            return;
+          }
+          if (content.inputTranscription?.text) {
+            appendTranscript("user", content.inputTranscription.text);
+          }
+          if (content.outputTranscription?.text) {
+            appendTranscript("agent", content.outputTranscription.text);
+          }
+          if (content.turnComplete) {
+            logDebug("Agent turnComplete");
+            currentAgentLine = null;
+          }
+          const parts = content.modelTurn?.parts || [];
+          for (const part of parts) {
+            if (part.inlineData?.data) {
+              playPCMChunk(part.inlineData.data);
+            }
+          }
+        },
+        onerror: (err) => {
+          console.error("Live API error:", err);
+          logDebug(`ERROR: ${err.message || JSON.stringify(err)}`);
+          statusEl.textContent = "Error: " + (err.message || JSON.stringify(err));
+        },
+        onclose: (e) => {
+          logDebug(`WebSocket closed (code=${e.code}, reason="${e.reason || "none"}")`);
+          statusEl.textContent = `Disconnected (${e.code}: ${e.reason || "no reason"})`;
+          session = null;
+          startBtn.disabled = false;
+          stopBtn.disabled = true;
+          dlMicBtn.disabled = micChunks.length === 0;
+          dlBotBtn.disabled = botChunks.length === 0;
+        },
+      },
+    });
+
+    const micSource = audioCtx.createMediaStreamSource(micStream);
+    const workletNode = new AudioWorkletNode(audioCtx, "pcm-processor");
+
+    workletNode.port.onmessage = (e) => {
+      micChunks.push(e.data.slice(0));
+      if (session) {
+        session.sendRealtimeInput({
+          audio: {
+            data: bufferToBase64(e.data),
+            mimeType: "audio/pcm;rate=16000",
+          },
+        });
+      }
+    };
+
+    micSource.connect(workletNode);
+  } catch (err) {
+    console.error("Connection failed:", err);
+    logDebug(`Setup failed: ${err.message}`);
+    statusEl.textContent = "Failed: " + err.message;
+  }
+};
+
+stopBtn.onclick = () => {
+  clearPlaybackQueue();
+  if (micStream) micStream.getTracks().forEach((t) => t.stop());
+  if (session) session.close();
+  if (audioCtx) audioCtx.close();
+  session = null;
+  startBtn.disabled = false;
+  stopBtn.disabled = true;
+  dlMicBtn.disabled = micChunks.length === 0;
+  dlBotBtn.disabled = botChunks.length === 0;
+  statusEl.textContent = "Stopped";
+  logDebug("Session stopped by user");
+};
+
+dlMicBtn.onclick = () => downloadBlob(encodeWAV(micChunks, 16000), "my-mic-audio-16khz.wav");
+dlBotBtn.onclick = () => downloadBlob(encodeWAV(botChunks, 24000), "gemini-agent-audio-24khz.wav");
+</file>
+
+<file path="main.py">
+from contextlib import asynccontextmanager
+import datetime
+import os
+from typing import List, Literal, Optional
+
+from fastapi import FastAPI, HTTPException
+from fastapi.staticfiles import StaticFiles
+from google import genai
+from google.cloud.sql.connector import Connector, IPTypes
+from pydantic import BaseModel, Field
+import sqlalchemy
+from sqlalchemy import text
+
+RejectionReasonCode = Literal[
+    "LOW_LOCAL_DEMAND",
+    "HIGH_STOCK_ON_HAND",
+    "LOW_RETAILER_MARGIN",
+    "PRICE_POINT_MISMATCH",
+    "CREDIT_LIMIT_CONCERN",
+    "OTHER",
+]
+
+EscalationCategory = Literal[
+    "SCHEME_DISPUTE",
+    "CREDIT_OR_BILLING",
+    "DAMAGED_OR_MISSING_STOCK",
+    "UNLISTED_PRODUCT_INQUIRY",
+    "AGENT_UNCERTAINTY",
+    "OTHER",
+]
+
+AssignedTeam = Literal[
+    "SALES_SUPERVISOR",
+    "CREDIT_DESK",
+    "DELIVERY_OPS",
+    "DISTRIBUTOR_SUPPORT",
+]
+
+
+class SearchCatalogRequest(BaseModel):
+  query: str
+  store_id: Optional[str] = None
+  limit: int = 5
+
+
+class GetRecommendationsRequest(BaseModel):
+  store_id: str
+
+
+class OrderItemInput(BaseModel):
+  sku_id: str
+  quantity: int = Field(..., gt=0)
+  applied_scheme_id: Optional[str] = None
+
+
+class ConfirmOrderRequest(BaseModel):
+  session_id: str
+  store_id: Optional[str] = None
+  items: List[OrderItemInput]
+
+
+class LogRecommendationOutcomeRequest(BaseModel):
+  session_id: str
+  store_id: str
+  sku_id: str
+  was_accepted: bool
+  conversation_synopsis: str
+  rejection_reason_code: Optional[RejectionReasonCode] = None
+  rejection_details: Optional[str] = None
+
+
+class HumanCallbackRequest(BaseModel):
+  session_id: str
+  store_id: Optional[str] = None
+  escalation_category: EscalationCategory
+  assigned_team: AssignedTeam = "SALES_SUPERVISOR"
+  topic_summary: str
+  shopkeeper_utterance: Optional[str] = None
+
+
+
+# --- Gemini Client (v1alpha required for ephemeral tokens) ---
+gemini_client = genai.Client(
+    api_key=os.environ.get("GEMINI_API_KEY"),
+    http_options={"api_version": "v1alpha"},
+)
+
+# --- Cloud SQL Connection Pool Setup ---
+connector: Connector | None = None
+engine: sqlalchemy.Engine | None = None
+
+
+def init_db_engine() -> sqlalchemy.Engine:
+  global connector
+  instance_connection_name = os.environ["INSTANCE_CONNECTION_NAME"]
+  db_user = os.environ.get("DB_USER", "postgres")
+  db_pass = os.environ["DB_PASS"]
+  db_name = os.environ.get("DB_NAME", "sunodeal_db")
+  ip_type = (
+      IPTypes.PRIVATE
+      if os.environ.get("DB_PRIVATE_IP", "").lower() == "true"
+      else IPTypes.PUBLIC
+  )
+
+  connector = Connector(ip_type=ip_type)
+
+  def getconn():
+    return connector.connect(
+        instance_connection_name,
+        "pg8000",
+        user=db_user,
+        password=db_pass,
+        db=db_name,
+    )
+
+  return sqlalchemy.create_engine(
+      "postgresql+pg8000://",
+      creator=getconn,
+      pool_size=5,
+      max_overflow=2,
+      pool_timeout=30,
+      pool_recycle=1800,
+      pool_pre_ping=True,
+  )
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+  global engine
+  engine = init_db_engine()
+  yield
+  if engine:
+    engine.dispose()
+  if connector:
+    connector.close()
+
+
+app = FastAPI(lifespan=lifespan)
+
+
+# # --- Pydantic Request / Response Models ---
+# class SearchCatalogRequest(BaseModel):
+#   query: str
+#   store_id: Optional[str] = None
+#   limit: int = 5
+
+
+# class OrderLineItemIn(BaseModel):
+#   sku_id: str = Field(..., min_length=1)
+#   quantity: int = Field(..., gt=0)
+
+
+# class ConfirmOrderRequest(BaseModel):
+#   session_id: str = Field(
+#       ..., min_length=1, description="Unique call/session idempotency key"
+#   )
+#   items: List[OrderLineItemIn] = Field(..., min_length=1)
+
+
+# --- API Routes (MUST stay above StaticFiles mount) ---
+@app.get("/api/health")
+def health_check():
+  with engine.connect() as conn:
+    sku_count = conn.execute(
+        text("SELECT COUNT(*) FROM product_master WHERE is_active = TRUE")
+    ).scalar()
+  return {"status": "ok", "active_skus": sku_count}
+
+
+@app.post("/api/token")
+def create_ephemeral_token():
+  now = datetime.datetime.now(datetime.timezone.utc)
+  token = gemini_client.auth_tokens.create(
+      config={
+          "uses": 1,
+          "expire_time": now + datetime.timedelta(minutes=30),
+          "new_session_expire_time": now + datetime.timedelta(minutes=2),
+      }
+  )
+  return {"token": token.name}
+
+
+@app.post("/api/tools/search-catalog")
+def search_catalog(req: SearchCatalogRequest):
+  sql = text("""
+        SELECT
+            p.sku_id,
+            p.sku_name,
+            p.mrp_inr,
+            p.order_unit,
+            p.units_per_case,
+            (p.mrp_inr * p.units_per_case) AS case_mrp_total,
+            s.scheme_id,
+            s.min_qty,
+            s.benefit_text,
+            GREATEST(
+                similarity(p.sku_name, :q),
+                word_similarity(:q, p.sku_name)
+            ) AS score
+        FROM product_master p
+        LEFT JOIN trade_schemes s
+            ON s.sku_id = p.sku_id
+            AND s.is_active = TRUE
+            AND CURRENT_DATE BETWEEN s.valid_from AND s.valid_to
+            AND (s.store_id IS NULL OR s.store_id = :store_id)
+        WHERE similarity(p.sku_name, :q) > 0.2
+           OR word_similarity(:q, p.sku_name) > 0.3
+           OR p.sku_name ILIKE :q_like
+        ORDER BY score DESC
+        LIMIT :lim
+    """)
+  with engine.connect() as conn:
+    rows = (
+        conn.execute(
+            sql,
+            {
+                "q": req.query,
+                "q_like": f"%{req.query}%",
+                "store_id": req.store_id,
+                "lim": req.limit,
+            },
+        )
+        .mappings()
+        .all()
+    )
+
+  matches = []
+  for r in rows:
+    has_scheme = r["scheme_id"] is not None
+    matches.append({
+        "sku_id": r["sku_id"],
+        "sku_name": r["sku_name"],
+        "mrp_inr": float(r["mrp_inr"]),
+        "order_unit": r["order_unit"],
+        "units_per_case": r["units_per_case"],
+        "case_mrp_total": float(r["case_mrp_total"]),
+        "scheme_status": (
+            "ACTIVE_SCHEME" if has_scheme else "NO_ACTIVE_SCHEME"
+        ),
+        "active_scheme": (
+            {
+                "scheme_id": r["scheme_id"],
+                "min_qty": r["min_qty"],
+                "benefit_text": r["benefit_text"],
+            }
+            if has_scheme
+            else None
+        ),
+    })
+  return {"matches": matches}
+
+
+@app.post("/api/tools/confirm-order")
+def confirm_order(req: ConfirmOrderRequest):
+  if not req.items:
+    raise HTTPException(status_code=400, detail="Order must contain at least one item.")
+
+  with engine.begin() as conn:
+    # Idempotency check
+    existing = (
+        conn.execute(
+            text("SELECT order_id::text FROM orders WHERE session_id = :sid"),
+            {"sid": req.session_id},
+        )
+        .mappings()
+        .first()
+    )
+    if existing:
+      return {
+          "order_id": existing["order_id"],
+          "short_ref": existing["order_id"][:8].upper(),
+          "status": "ALREADY_CONFIRMED",
+      }
+
+    validated_items = []
+    estimated_total_mrp = 0.0
+
+    for item in req.items:
+      # 1. Verify SKU exists in product_master
+      prod = (
+          conn.execute(
+              text("""
+                    SELECT sku_id, sku_name, mrp_inr, units_per_case
+                    FROM product_master
+                    WHERE sku_id = :sku_id
+                """),
+              {"sku_id": item.sku_id},
+          )
+          .mappings()
+          .first()
+      )
+      if not prod:
+        raise HTTPException(
+            status_code=400,
+            detail=f"INVALID_SKU: {item.sku_id} not found in product_master.",
+        )
+
+      # 2. Deterministic Scheme Validator (Anti-Hallucination Guardrail)
+      if item.applied_scheme_id:
+        scheme = (
+            conn.execute(
+                text("""
+                        SELECT scheme_id, sku_id, store_id, min_qty, benefit_text
+                        FROM trade_schemes
+                        WHERE scheme_id = :sch_id
+                          AND is_active = TRUE
+                          AND CURRENT_DATE BETWEEN valid_from AND valid_to
+                    """),
+                {"sch_id": item.applied_scheme_id},
+            )
+            .mappings()
+            .first()
+        )
+        if not scheme or scheme["sku_id"] != item.sku_id:
+          raise HTTPException(
+              status_code=400,
+              detail=(
+                  f"SCHEME_INELIGIBLE: Scheme '{item.applied_scheme_id}' is not"
+                  f" active for SKU '{item.sku_id}'."
+              ),
+          )
+        if scheme["store_id"] and scheme["store_id"] != req.store_id:
+          raise HTTPException(
+              status_code=400,
+              detail=(
+                  f"SCHEME_INELIGIBLE: Scheme '{item.applied_scheme_id}' is"
+                  f" restricted to store '{scheme['store_id']}'."
+              ),
+          )
+        if item.quantity < scheme["min_qty"]:
+          raise HTTPException(
+              status_code=400,
+              detail=(
+                  f"SLAB_NOT_MET: Scheme '{item.applied_scheme_id}' requires at"
+                  f" least {scheme['min_qty']} units, but only {item.quantity}"
+                  " ordered."
+              ),
+          )
+
+      line_mrp = float(prod["mrp_inr"]) * prod["units_per_case"] * item.quantity
+      estimated_total_mrp += line_mrp
+      validated_items.append({
+          "sku_id": prod["sku_id"],
+          "sku_name": prod["sku_name"],
+          "quantity": item.quantity,
+          "applied_scheme_id": item.applied_scheme_id,
+      })
+
+    # 3. Persist order (orders table schema untouched)
+    order_row = (
+        conn.execute(
+            text("""
+                INSERT INTO orders (session_id, status)
+                VALUES (:sid, 'CONFIRMED')
+                RETURNING order_id::text
+            """),
+            {"sid": req.session_id},
+        )
+        .mappings()
+        .first()
+    )
+    order_id = order_row["order_id"]
+
+    for vi in validated_items:
+      conn.execute(
+          text("""
+                INSERT INTO order_items (order_id, sku_id, sku_name, quantity, applied_scheme_id)
+                VALUES (:oid, :sku_id, :sku_name, :qty, :sch_id)
+            """),
+          {
+              "oid": order_id,
+              "sku_id": vi["sku_id"],
+              "sku_name": vi["sku_name"],
+              "qty": vi["quantity"],
+              "sch_id": vi["applied_scheme_id"],
+          },
+      )
+
+  return {
+      "order_id": order_id,
+      "short_ref": order_id[:8].upper(),
+      "status": "CONFIRMED",
+      "estimated_total_mrp": round(estimated_total_mrp, 2),
+      "items_count": len(validated_items),
+  }
+
+@app.post("/api/tools/get-recommendations")
+def get_recommendations(req: GetRecommendationsRequest):
+  sql = text("""
+        SELECT
+            r.store_id,
+            r.store_name,
+            r.priority_rank,
+            r.recommendation_reason,
+            p.sku_id,
+            p.sku_name,
+            p.mrp_inr,
+            p.order_unit,
+            p.units_per_case,
+            (p.mrp_inr * p.units_per_case) AS case_mrp_total,
+            s.scheme_id,
+            s.min_qty,
+            s.benefit_text
+        FROM store_recommendations r
+        JOIN product_master p ON r.sku_id = p.sku_id
+        LEFT JOIN trade_schemes s
+            ON s.sku_id = p.sku_id
+            AND s.is_active = TRUE
+            AND CURRENT_DATE BETWEEN s.valid_from AND s.valid_to
+            AND (s.store_id IS NULL OR s.store_id = r.store_id)
+        WHERE r.store_id = :store_id
+          AND r.is_active = TRUE
+        ORDER BY r.priority_rank ASC
+    """)
+  with engine.connect() as conn:
+    rows = conn.execute(sql, {"store_id": req.store_id}).mappings().all()
+
+  if not rows:
+    raise HTTPException(
+        status_code=404,
+        detail=f"No active recommendations found for store_id '{req.store_id}'.",
+    )
+
+  recs = []
+  for r in rows:
+    has_scheme = r["scheme_id"] is not None
+    recs.append({
+        "priority_rank": r["priority_rank"],
+        "sku_id": r["sku_id"],
+        "sku_name": r["sku_name"],
+        "mrp_inr": float(r["mrp_inr"]),
+        "order_unit": r["order_unit"],
+        "units_per_case": r["units_per_case"],
+        "case_mrp_total": float(r["case_mrp_total"]),
+        "recommendation_reason": r["recommendation_reason"],
+        "scheme_status": (
+            "ACTIVE_SCHEME" if has_scheme else "NO_ACTIVE_SCHEME"
+        ),
+        "active_scheme": (
+            {
+                "scheme_id": r["scheme_id"],
+                "min_qty": r["min_qty"],
+                "benefit_text": r["benefit_text"],
+            }
+            if has_scheme
+            else None
+        ),
+    })
+
+  return {
+      "store_id": rows[0]["store_id"],
+      "store_name": rows[0]["store_name"],
+      "recommendations": recs,
+  }
+
+
+@app.post("/api/tools/log-recommendation-outcome")
+def log_recommendation_outcome(req: LogRecommendationOutcomeRequest):
+  if not req.was_accepted and not req.rejection_reason_code:
+    raise HTTPException(
+        status_code=400,
+        detail="rejection_reason_code is required when was_accepted is false.",
+    )
+
+  sql = text("""
+        INSERT INTO recommendation_logs (
+            session_id, store_id, sku_id, was_accepted,
+            conversation_synopsis, rejection_reason_code, rejection_details
+        )
+        VALUES (
+            :sid, :store_id, :sku_id, :accepted,
+            :synopsis, :reason_code, :details
+        )
+        ON CONFLICT (session_id, sku_id) DO UPDATE SET
+            was_accepted = EXCLUDED.was_accepted,
+            conversation_synopsis = EXCLUDED.conversation_synopsis,
+            rejection_reason_code = EXCLUDED.rejection_reason_code,
+            rejection_details = EXCLUDED.rejection_details
+        RETURNING log_id::text
+    """)
+  with engine.begin() as conn:
+    row = (
+        conn.execute(
+            sql,
+            {
+                "sid": req.session_id,
+                "store_id": req.store_id,
+                "sku_id": req.sku_id,
+                "accepted": req.was_accepted,
+                "synopsis": req.conversation_synopsis,
+                "reason_code": (
+                    None if req.was_accepted else req.rejection_reason_code
+                ),
+                "details": None if req.was_accepted else req.rejection_details,
+            },
+        )
+        .mappings()
+        .first()
+    )
+
+  return {"log_id": row["log_id"], "status": "LOGGED"}
+
+
+@app.post("/api/tools/request-human-callback")
+def request_human_callback(req: HumanCallbackRequest):
+  sql = text("""
+        INSERT INTO human_escalations (
+            session_id, store_id, escalation_category,
+            assigned_team, topic_summary, shopkeeper_utterance
+        )
+        VALUES (
+            :sid, :store_id, :cat, :team, :summary, :utterance
+        )
+        RETURNING escalation_id::text
+    """)
+  with engine.begin() as conn:
+    row = (
+        conn.execute(
+            sql,
+            {
+                "sid": req.session_id,
+                "store_id": req.store_id,
+                "cat": req.escalation_category,
+                "team": req.assigned_team,
+                "summary": req.topic_summary,
+                "utterance": req.shopkeeper_utterance,
+            },
+        )
+        .mappings()
+        .first()
+    )
+
+  esc_id = row["escalation_id"]
+  return {
+      "escalation_id": esc_id,
+      "short_ref": esc_id[:8].upper(),
+      "assigned_team": req.assigned_team,
+      "status": "CALLBACK_SCHEDULED",
+  }
+
+
+@app.get("/api/dashboard/summary")
+def dashboard_summary(limit: int = 10):
+  with engine.connect() as conn:
+    orders = (
+        conn.execute(
+            text("""
+                SELECT o.order_id::text, o.session_id, o.created_at,
+                       i.sku_id, i.sku_name, i.quantity, i.applied_scheme_id
+                FROM orders o
+                JOIN order_items i ON o.order_id = i.order_id
+                ORDER BY o.created_at DESC
+                LIMIT :lim
+            """),
+            {"lim": limit},
+        )
+        .mappings()
+        .all()
+    )
+
+    rec_logs = (
+        conn.execute(
+            text("""
+                SELECT log_id::text, session_id, store_id, sku_id,
+                       was_accepted, conversation_synopsis,
+                       rejection_reason_code, rejection_details, created_at
+                FROM recommendation_logs
+                ORDER BY created_at DESC
+                LIMIT :lim
+            """),
+            {"lim": limit},
+        )
+        .mappings()
+        .all()
+    )
+
+    escalations = (
+        conn.execute(
+            text("""
+                SELECT escalation_id::text, session_id, store_id,
+                       escalation_category, assigned_team,
+                       topic_summary, status, created_at
+                FROM human_escalations
+                ORDER BY created_at DESC
+                LIMIT :lim
+            """),
+            {"lim": limit},
+        )
+        .mappings()
+        .all()
+    )
+
+  return {
+      "recent_orders": [dict(r) for r in orders],
+      "recommendation_logs": [dict(r) for r in rec_logs],
+      "human_escalations": [dict(r) for r in escalations],
+  }
+
+
+# Serve the frontend from the /static directory (MUST remain at bottom)
+app.mount("/", StaticFiles(directory="static", html=True), name="static")
+</file>
+
+</files>
